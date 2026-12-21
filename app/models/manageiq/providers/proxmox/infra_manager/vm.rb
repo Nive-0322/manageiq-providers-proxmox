@@ -35,10 +35,12 @@ class ManageIQ::Providers::Proxmox::InfraManager::Vm < ManageIQ::Providers::Infr
     with_provider_connection do |connection|
       exec_res = connection.request(:post, "#{vm_path}/agent/exec", {}, :command => cmd)
       pid      = exec_res&.dig("pid")
-      raise MiqException::Error, _("Failed to start guest agent command") unless pid
+      raise "Failed to start guest agent command" unless pid
 
       status = connection.request(:get, "#{vm_path}/agent/exec-status", :pid => pid) || {}
-      status["out-data"].presence || status["err-data"].to_s
+      return status["out-data"].presence || status["err-data"].to_s if status["exited"].to_i == 1
+
+      pid
     end
   end
 
