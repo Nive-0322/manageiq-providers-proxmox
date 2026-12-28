@@ -1,9 +1,19 @@
 class ManageIQ::Providers::Proxmox::InfraManager::Vm < ManageIQ::Providers::InfraManager::Vm
   supports :capture
-  
+
   include Operations
   include Reconfigure
   include RemoteConsole
+
+  supports :fetch_logs do
+    if !ext_management_system
+      _("The VM is not connected to a Provider")
+    elsif power_state != "on"
+      _("The VM is not powered on")
+    elsif platform != "linux"
+      _("Fetch logs is only supported on Linux VMs")
+    end
+  end
 
   POWER_STATES = {
     "running"   => "on",
@@ -22,5 +32,33 @@ class ManageIQ::Providers::Proxmox::InfraManager::Vm < ManageIQ::Providers::Infr
 
   def rrd_path
     "#{vm_path}/rrddata"
+  end
+
+  def raw_fetch_logs(options = {})
+    lines = options.fetch(:lines, 200).to_i
+    cmd   = "journalctl -n #{lines} --no-pager"
+
+    with_provider_connection do |connection|
+      exec_res = connection.request(:post, "#{vm_path}/agent/exec", {}, :command => cmd)
+      pid      = exec_res&.dig("pid")
+      raise "Failed to start guest agent command" unless pid
+
+      status = connection.request(:get, "#{vm_path}/agent/exec-status", :pid => pid) || {}
+      return status["out-data"].presence || status["err-data"].to_s if status["exited"].to_i == 1
+
+      pid
+    end
+  end
+
+  def raw_fetch_logs_queue(userid, options = {})
+    job = FetchLogsJob.create_job(
+      :name         => "Fetching logs for VM #{name}",
+      :userid       => userid,
+      :target_class => self.class.name,
+      :target_id    => id,
+      :zone         => my_zone,
+      :options      => options
+    )
+    job.miq_task.id
   end
 end
